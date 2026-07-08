@@ -1,0 +1,48 @@
+{
+  "type": "FeatureCollection",
+  "_nota": "Snapshot offline de demonstração. Em produção o decea-sync consome o WFS/GeoServer do AISWEB (DECEA) via DECEA_WFS_URL. Áreas restritas aproximadas no estado de SP.",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": { "nome": "Penitenciária de Presidente Venceslau (SPR)", "categoria": "presidio" },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[
+          [-51.8560, -21.8760],
+          [-51.8410, -21.8760],
+          [-51.8410, -21.8640],
+          [-51.8560, -21.8640],
+          [-51.8560, -21.8760]
+        ]]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "nome": "Refinaria de Paulínia (REPLAN) — infraestrutura crítica", "categoria": "infra_critica" },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[
+          [-47.1500, -22.7350],
+          [-47.1200, -22.7350],
+          [-47.1200, -22.7100],
+          [-47.1500, -22.7100],
+          [-47.1500, -22.7350]
+        ]]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "nome": "Aeroporto Internacional de Viracopos (SBKP) — CTR", "categoria": "aerodromo" },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[
+          [-47.1600, -23.0200],
+          [-47.1000, -23.0200],
+          [-47.1000, -22.9700],
+          [-47.1600, -22.9700],
+          [-47.1600, -23.0200]
+        ]]
+      }
+    }
+  ]
+}

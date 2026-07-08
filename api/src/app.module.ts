@@ -23,6 +23,8 @@ import { SarpasModule } from './sarpas/sarpas.module';
 import { NetworkModule } from './network/network.module';
 import { FlagsModule } from './flags/flags.module';
 import { SisantModule } from './sisant/sisant.module';
+import { DeceaModule } from './decea/decea.module';
+import { NotificationsModule } from './notifications/notifications.module';
 
 @Module({
   imports: [
@@ -48,6 +50,8 @@ import { SisantModule } from './sisant/sisant.module';
     NetworkModule,
     FlagsModule,
     SisantModule,
+    DeceaModule,
+    NotificationsModule,
   ],
   controllers: [AppController],
 })

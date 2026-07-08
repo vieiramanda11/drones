@@ -2,7 +2,8 @@
 import type { Polygon } from 'geojson'
 
 export type Seal = 'autorizado' | 'nao_autorizado' | 'desconhecido'
-export type Metodo = 'gps' | 'triangulacao' | 'radar'
+export type Metodo = 'gps' | 'triangulacao' | 'radar' | 'remote_id'
+export type FonteSelo = 'watchlist' | 'brutm' | 'sarpas' | 'frz'
 export type Severidade = 'baixa' | 'media' | 'alta' | 'critica'
 export type Papel = 'admin' | 'operador' | 'leitor'
 export type IncidentStatus = 'aberto' | 'reconhecido' | 'encerrado'
@@ -39,6 +40,7 @@ export interface Track {
   frz?: string | null
   pilot?: PilotPosition | null
   metodo?: Metodo | null
+  fonte_selo?: FonteSelo | null
   precisao_m?: number | null
   ts?: string
 }
@@ -66,6 +68,7 @@ export interface Frz {
   id?: string
   nome: string
   categoria?: string
+  fonte?: string
   geom: Polygon
 }
 
@@ -271,6 +274,52 @@ export interface Flags {
 }
 
 export type FlagKey = keyof Flags
+
+// Sincronização DECEA (GET /api/decea/status, POST /api/decea/sync)
+export interface DeceaSync {
+  tipo: string
+  fonte: string
+  itens: number
+  status: string
+  detalhe?: string | null
+  ts: string
+}
+
+export interface DeceaStatus {
+  ultimas_syncs: DeceaSync[]
+  frz_total: number
+  frz_temporarias: number
+  notam_ativos: number
+}
+
+// NOTAMs (GET /api/decea/notams)
+export interface Notam {
+  notam_id: string
+  nome: string
+  categoria?: string | null
+  inicio: string
+  fim: string
+  ativo: boolean
+}
+
+// Destinatários de alerta (GET/POST/PATCH/DELETE /api/notifications/targets)
+export type NotifCanal = 'whatsapp' | 'email'
+
+export interface NotifTarget {
+  id: string
+  canal: NotifCanal
+  destino: string
+  nome?: string | null
+  ativo: boolean
+  criado_em: string
+}
+
+export interface CreateNotifTargetInput {
+  canal: NotifCanal
+  destino: string
+  nome?: string
+  ativo?: boolean
+}
 
 // Registro SISANT (ANAC) — GET /api/sisant/lookup e campo `sisant` do incidente
 export interface SisantRegistro {

@@ -38,6 +38,15 @@ services:
     ports:
       - "1883:1883"
 
+  uss-mock:
+    build: ./services/uss-mock
+    environment:
+      PORT: "8090"
+      SITE_LAT: "-22.7230"
+      SITE_LON: "-47.1350"
+    ports:
+      - "8090:8090"   # exposto p/ debug (curl /uss/flights, /uss/authorizations)
+
   edge-gateway:
     build: ./edge/gateway
     environment:
@@ -54,12 +63,16 @@ services:
       OPENSKY_POLL_S: ${OPENSKY_POLL_S:-30}
       OPENSKY_CLIENT_ID: ${OPENSKY_CLIENT_ID:-}
       OPENSKY_CLIENT_SECRET: ${OPENSKY_CLIENT_SECRET:-}
+      # BR-UTM (Network Remote ID, ASTM F3411): feed de USS credenciado
+      BRUTM_ENABLED: ${BRUTM_ENABLED:-true}
+      BRUTM_URL: http://uss-mock:8090
     volumes:
       - gatewaydata:/data
     ports:
       - "5005:5005/udp"   # adapter genérico p/ sensores de terceiros
     depends_on:
       - mosquitto
+      - uss-mock
 
   ingest:
     build: ./services/ingest
@@ -77,7 +90,10 @@ services:
 
   fusion:
     build: ./services/fusion
-    environment: *common-env
+    environment:
+      <<: *common-env
+      # BR-UTM: correlaciona detecções com autorizações vigentes do USS
+      BRUTM_URL: http://uss-mock:8090
     depends_on:
       db: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -95,6 +111,22 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
       ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-}
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    restart: unless-stopped
+
+  decea-sync:
+    build: ./services/decea-sync
+    environment:
+      <<: *common-env
+      DECEA_SYNC_INTERVAL_S: ${DECEA_SYNC_INTERVAL_S:-3600}
+      # Fontes reais do DECEA (exigem credenciais). Vazias → modo snapshot offline.
+      DECEA_WFS_URL: ${DECEA_WFS_URL:-}
+      AISWEB_API_KEY: ${AISWEB_API_KEY:-}
+      AISWEB_API_PASS: ${AISWEB_API_PASS:-}
+      SARPAS_API_URL: ${SARPAS_API_URL:-}
+      SARPAS_API_TOKEN: ${SARPAS_API_TOKEN:-}
     depends_on:
       db: { condition: service_healthy }
       redis: { condition: service_healthy }

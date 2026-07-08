@@ -6,7 +6,7 @@ export function useSarpas() {
   return useQuery({
     queryKey: ['sarpas'],
     queryFn: () =>
-      apiFetch<{ sarpas: SarpasAuth[] }>('/api/sarpas').then((r) => r.sarpas),
+      apiFetch<{ authorizations: SarpasAuth[] }>('/api/sarpas').then((r) => r.authorizations),
   })
 }
 

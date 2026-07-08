@@ -2,14 +2,23 @@
 
 // Configurações de integração: webhooks assinados (HMAC) e autorizações SARPAS
 // (área + janela em que um serial ganha o selo Autorizado). Admin e operador.
-import { Badge, Button, Card, Input, Table } from '@designSystem/index'
+import { Badge, Button, Card, Input, Select, Table } from '@designSystem/index'
+import { useDeceaStatus, useNotams, useSyncDecea } from '@hooks/useDecea'
 import { useFlags, useSetFlag } from '@hooks/useFlags'
+import { useFrz, useImportFrz, useRemoveFrz } from '@hooks/useFrz'
+import {
+  useAddNotifTarget,
+  useNotifTargets,
+  useRemoveNotifTarget,
+  useSetNotifTargetActive,
+  useTestAlert,
+} from '@hooks/useNotifications'
 import { useAddSarpas, useRemoveSarpas, useSarpas } from '@hooks/useSarpas'
 import { useAddWebhook, useRemoveWebhook, useWebhooks } from '@hooks/useWebhooks'
 import { userAtom } from '@store/auth'
 import { useAtomValue } from 'jotai'
 import { type FormEvent, useState } from 'react'
-import type { FlagKey } from '@/types/api'
+import type { FlagKey, NotifCanal } from '@/types/api'
 
 function fmtData(value?: string | null): string {
   return value ? new Date(value).toLocaleString('pt-BR') : '—'
@@ -320,6 +329,126 @@ function SarpasSection() {
   )
 }
 
+// ------------------------------------------------------------------------ FRZ
+
+function FrzSection() {
+  const { data: frz = [] } = useFrz()
+  const importFrz = useImportFrz()
+  const removeFrz = useRemoveFrz()
+  const [texto, setTexto] = useState('')
+  const [fonte, setFonte] = useState('')
+  const [erro, setErro] = useState<string | null>(null)
+  const [ok, setOk] = useState<string | null>(null)
+
+  async function importar() {
+    setErro(null)
+    setOk(null)
+    let geojson: unknown
+    try {
+      geojson = JSON.parse(texto)
+    } catch {
+      setErro('GeoJSON inválido — verifique o JSON colado.')
+      return
+    }
+    try {
+      const res = await importFrz.mutateAsync({
+        geojson,
+        ...(fonte.trim() ? { fonte: fonte.trim() } : {}),
+      })
+      setOk(`${res.importados} FRZ(s) importada(s).`)
+      setTexto('')
+      setFonte('')
+    } catch {
+      setErro('Falha ao importar — confira o FeatureCollection e as permissões.')
+    }
+  }
+
+  return (
+    <section className="mb-8">
+      <h3 className="mt-0 mb-1 font-bold text-base">Zonas de restrição (FRZ)</h3>
+      <p className="mt-0 mb-3 text-muted">
+        Zonas onde o voo é proibido/restrito por norma. Importe FRZs reais colando
+        um FeatureCollection GeoJSON (features de Polygon).
+      </p>
+
+      <Card className="mb-3">
+        <div className="flex flex-col gap-3">
+          <label className="flex flex-col gap-1">
+            <span className="font-semibold text-sm">Importar GeoJSON</span>
+            <textarea
+              className="min-h-[120px] rounded-lg border border-borda bg-panel-2 px-3 py-2 font-mono text-xs"
+              value={texto}
+              onChange={(e) => setTexto(e.target.value)}
+              placeholder='{"type":"FeatureCollection","features":[...]}'
+            />
+          </label>
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="min-w-[200px] flex-1">
+              <Input
+                label="Fonte (opcional)"
+                value={fonte}
+                onChange={(e) => setFonte(e.target.value)}
+                placeholder="ex.: ICA 100-40"
+              />
+            </div>
+            <div className="max-w-[140px] min-w-[110px] flex-1">
+              <Button
+                type="button"
+                fullWidth
+                disabled={!texto.trim() || importFrz.isPending}
+                onClick={importar}
+              >
+                Importar
+              </Button>
+            </div>
+          </div>
+          {erro && <div className="text-danger text-sm">{erro}</div>}
+          {ok && (
+            <div className="text-sm" style={{ color: 'var(--color-accent)' }}>
+              {ok}
+            </div>
+          )}
+        </div>
+      </Card>
+
+      <Table>
+        <thead>
+          <tr>
+            <th>Nome</th>
+            <th>Categoria</th>
+            <th>Fonte</th>
+            {/* biome-ignore lint/a11y: coluna de ações sem título */}
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {frz.length === 0 && (
+            <tr>
+              <td colSpan={4} className="text-muted">
+                Nenhuma FRZ cadastrada.
+              </td>
+            </tr>
+          )}
+          {frz.map((z) => (
+            <tr key={z.id ?? z.nome}>
+              <td>{z.nome}</td>
+              <td className="text-xs">{z.categoria ?? '—'}</td>
+              <td className="text-muted text-xs">{z.fonte ?? '—'}</td>
+              <td>
+                {z.id && (
+                  <Button variant="ghost" onClick={() => removeFrz.mutate(z.id as string)}>
+                    remover
+                  </Button>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+    </section>
+  )
+}
+
 // ------------------------------------------------------- Recursos (flags)
 
 const FLAG_META: { chave: FlagKey; titulo: string; descricao: string }[] = [
@@ -397,6 +526,287 @@ function FlagsSection() {
   )
 }
 
+// ---------------------------------------------------------------- DECEA sync
+
+function DeceaSection() {
+  const { data: status } = useDeceaStatus()
+  const { data: notams = [] } = useNotams()
+  const syncDecea = useSyncDecea()
+  const [msg, setMsg] = useState<string | null>(null)
+
+  async function sync() {
+    setMsg(null)
+    await syncDecea.mutateAsync()
+    setMsg('Sincronização solicitada; atualize em instantes.')
+    // A sincronização é assíncrona no servidor — refaz o status após alguns
+    // segundos para refletir os novos contadores.
+    setTimeout(() => {
+      syncDecea.reset()
+    }, 3000)
+  }
+
+  return (
+    <section className="mb-8">
+      <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+        <h3 className="mt-0 mb-0 font-bold text-base">
+          Sincronização DECEA (AISWEB / NOTAM / SARPAS)
+        </h3>
+        <Button size="sm" disabled={syncDecea.isPending} onClick={sync}>
+          {syncDecea.isPending ? 'Solicitando…' : 'Sincronizar agora'}
+        </Button>
+      </div>
+      <p className="mt-0 mb-3 text-muted">
+        FRZ permanentes vêm do GeoServer do AISWEB; NOTAMs são restrições
+        temporárias; sem credenciais configuradas, usa-se um snapshot de
+        demonstração.
+      </p>
+
+      {msg && (
+        <div className="mb-3 text-sm" style={{ color: 'var(--color-accent)' }}>
+          {msg}
+        </div>
+      )}
+
+      <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <Card>
+          <div className="text-muted text-xs">FRZ (total)</div>
+          <div className="font-bold text-2xl">{status?.frz_total ?? '—'}</div>
+        </Card>
+        <Card>
+          <div className="text-muted text-xs">FRZ temporárias</div>
+          <div className="font-bold text-2xl">{status?.frz_temporarias ?? '—'}</div>
+        </Card>
+        <Card>
+          <div className="text-muted text-xs">NOTAMs ativos</div>
+          <div className="font-bold text-2xl">{status?.notam_ativos ?? '—'}</div>
+        </Card>
+      </div>
+
+      <h4 className="mt-0 mb-2 font-semibold text-sm">Últimas sincronizações</h4>
+      <Table>
+        <thead>
+          <tr>
+            <th>Tipo</th>
+            <th>Fonte</th>
+            <th>Itens</th>
+            <th>Status</th>
+            <th>Quando</th>
+          </tr>
+        </thead>
+        <tbody>
+          {(status?.ultimas_syncs ?? []).length === 0 && (
+            <tr>
+              <td colSpan={5} className="text-muted">
+                Nenhuma sincronização registrada.
+              </td>
+            </tr>
+          )}
+          {(status?.ultimas_syncs ?? []).map((s, i) => (
+            <tr key={`${s.tipo}-${s.ts}-${i}`}>
+              <td className="text-xs">{s.tipo}</td>
+              <td className="text-xs">{s.fonte}</td>
+              <td className="text-xs">{s.itens}</td>
+              <td>
+                <Badge variant={s.status === 'ok' ? 'autorizado' : 'desconhecido'}>
+                  {s.status}
+                </Badge>
+                {s.detalhe ? (
+                  <span className="ml-1 text-muted text-xs">{s.detalhe}</span>
+                ) : null}
+              </td>
+              <td className="text-xs">{fmtData(s.ts)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+
+      <h4 className="mt-4 mb-2 font-semibold text-sm">NOTAMs ativos</h4>
+      <Table>
+        <thead>
+          <tr>
+            <th>Nome</th>
+            <th>Janela</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {notams.length === 0 && (
+            <tr>
+              <td colSpan={3} className="text-muted">
+                Nenhum NOTAM.
+              </td>
+            </tr>
+          )}
+          {notams.map((n) => (
+            <tr key={n.notam_id}>
+              <td>{n.nome}</td>
+              <td className="text-xs">
+                {fmtData(n.inicio)} → {fmtData(n.fim)}
+              </td>
+              <td>
+                <Badge variant={n.ativo ? 'autorizado' : 'neutro'}>
+                  {n.ativo ? 'ativo' : 'expirado'}
+                </Badge>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+    </section>
+  )
+}
+
+// ------------------------------------------------- Destinatários de alerta
+
+const NOTIF_FORM_INICIAL: { canal: NotifCanal; destino: string; nome: string } = {
+  canal: 'whatsapp',
+  destino: '',
+  nome: '',
+}
+
+function NotifTargetsSection() {
+  const { data: targets = [] } = useNotifTargets()
+  const addTarget = useAddNotifTarget()
+  const setActive = useSetNotifTargetActive()
+  const removeTarget = useRemoveNotifTarget()
+  const testAlert = useTestAlert()
+  const [form, setForm] = useState(NOTIF_FORM_INICIAL)
+  const [testMsg, setTestMsg] = useState<string | null>(null)
+
+  async function add(e: FormEvent) {
+    e.preventDefault()
+    if (!form.destino.trim()) return
+    await addTarget.mutateAsync({
+      canal: form.canal,
+      destino: form.destino.trim(),
+      ...(form.nome.trim() ? { nome: form.nome.trim() } : {}),
+    })
+    setForm(NOTIF_FORM_INICIAL)
+  }
+
+  async function test() {
+    setTestMsg(null)
+    const res = await testAlert.mutateAsync()
+    if (res.alvos_ativos === 0) {
+      setTestMsg('Nenhum destinatário ativo — adicione e ative pelo menos um.')
+    } else {
+      setTestMsg(`Teste enviado para ${res.alvos_ativos} destinatário(s) ativos.`)
+    }
+  }
+
+  return (
+    <section className="mb-8">
+      <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+        <h3 className="mt-0 mb-0 font-bold text-base">
+          Destinatários de alerta (WhatsApp / e-mail)
+        </h3>
+        <Button size="sm" disabled={testAlert.isPending} onClick={test}>
+          {testAlert.isPending ? 'Enviando…' : 'Enviar alerta de teste'}
+        </Button>
+      </div>
+      <p className="mt-0 mb-3 text-muted">
+        As credenciais do provedor (WhatsApp Cloud API / SMTP) são configuradas no
+        servidor (.env). Sem elas, os envios aparecem como “simulado”.
+      </p>
+
+      {testMsg && (
+        <div className="mb-3 text-sm" style={{ color: 'var(--color-accent)' }}>
+          {testMsg}
+        </div>
+      )}
+
+      <Card className="mb-3">
+        <form className="flex flex-wrap items-end gap-3" onSubmit={add}>
+          <div className="min-w-[150px] flex-1">
+            <Select
+              label="Canal"
+              value={form.canal}
+              onChange={(e) =>
+                setForm((f) => ({ ...f, canal: e.target.value as NotifCanal }))
+              }
+            >
+              <option value="whatsapp">WhatsApp</option>
+              <option value="email">E-mail</option>
+            </Select>
+          </div>
+          <div className="min-w-[200px] flex-2">
+            <Input
+              label="Destino"
+              value={form.destino}
+              onChange={(e) => setForm((f) => ({ ...f, destino: e.target.value }))}
+              placeholder={
+                form.canal === 'whatsapp' ? '+55DDDNÚMERO' : 'email@...'
+              }
+            />
+          </div>
+          <div className="min-w-[160px] flex-1">
+            <Input
+              label="Nome (opcional)"
+              value={form.nome}
+              onChange={(e) => setForm((f) => ({ ...f, nome: e.target.value }))}
+              placeholder="ex.: Plantão"
+            />
+          </div>
+          <div className="max-w-[130px] min-w-[100px] flex-1">
+            <Button type="submit" fullWidth disabled={addTarget.isPending}>
+              Adicionar
+            </Button>
+          </div>
+        </form>
+      </Card>
+
+      <Table>
+        <thead>
+          <tr>
+            <th>Canal</th>
+            <th>Destino</th>
+            <th>Nome</th>
+            <th>Ativo</th>
+            {/* biome-ignore lint/a11y: coluna de ações sem título */}
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {targets.length === 0 && (
+            <tr>
+              <td colSpan={5} className="text-muted">
+                Nenhum destinatário cadastrado.
+              </td>
+            </tr>
+          )}
+          {targets.map((t) => (
+            <tr key={t.id}>
+              <td>
+                <Badge variant="neutro">
+                  {t.canal === 'whatsapp' ? 'WhatsApp' : 'E-mail'}
+                </Badge>
+              </td>
+              <td className="font-mono text-xs">{t.destino}</td>
+              <td>{t.nome ?? '—'}</td>
+              <td>
+                <input
+                  type="checkbox"
+                  className="w-auto accent-(--color-accent)"
+                  checked={t.ativo}
+                  disabled={setActive.isPending}
+                  onChange={(e) =>
+                    setActive.mutate({ id: t.id, ativo: e.target.checked })
+                  }
+                />
+              </td>
+              <td>
+                <Button variant="ghost" onClick={() => removeTarget.mutate(t.id)}>
+                  remover
+                </Button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+    </section>
+  )
+}
+
 export default function ConfigPage() {
   const user = useAtomValue(userAtom)
   const canEdit = user != null && ['admin', 'operador'].includes(user.papel)
@@ -419,6 +829,9 @@ export default function ConfigPage() {
       {isAdmin && <FlagsSection />}
       <WebhooksSection />
       <SarpasSection />
+      {isAdmin && <FrzSection />}
+      {isAdmin && <DeceaSection />}
+      {isAdmin && <NotifTargetsSection />}
     </div>
   )
 }

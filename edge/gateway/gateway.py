@@ -45,6 +45,10 @@ def main():
             adapters.append(AdsbOpenSkyAdapter())
         else:
             adapters.append(AdsbSimAdapter())
+    # BR-UTM (Network Remote ID, ASTM F3411): feed de USS credenciado.
+    if os.environ.get("BRUTM_ENABLED", "true").lower() == "true":
+        from adapters.brutm_uss import BrutmUssAdapter
+        adapters.append(BrutmUssAdapter())
     adapters.append(GenericJsonAdapter())
 
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"gateway-{SITE_ID[:8]}")

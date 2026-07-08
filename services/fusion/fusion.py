@@ -17,6 +17,7 @@ Consome detecções do bus e:
 import json
 import os
 import time
+import urllib.request
 import uuid
 from datetime import datetime, timezone
 
@@ -29,6 +30,7 @@ from kalman import KalmanCV, triangulate
 
 REDIS_URL = os.environ.get("REDIS_URL", "redis://localhost:6379")
 DATABASE_URL = os.environ.get("DATABASE_URL", "postgres://postgres:postgres@localhost:5432/drones")
+BRUTM_URL = os.environ.get("BRUTM_URL", "http://uss-mock:8090").rstrip("/")
 
 STREAM = "detections"
 GROUP = "fusion"
@@ -67,6 +69,7 @@ class Config:
         self.site_tenant = {}   # site_id -> tenant_id
         self.sensor_pos = {}    # sensor_id -> (lat, lon) — p/ triangulação
         self.sarpas = {}        # tenant_id -> [ {drone_serial, centro_lat, centro_lon, raio_m, inicio, fim} ]
+        self.brutm = []         # [ {drone_serial, centro_lat, centro_lon, raio_m, inicio, fim} ] (autorizações USS BR-UTM, todos os tenants)
         self._loaded = 0
 
     def refresh(self, force=False):
@@ -87,9 +90,12 @@ class Config:
                 })
             self.geofences = gfs
 
-            cur.execute("SELECT nome, categoria, ST_AsGeoJSON(geom::geometry) FROM frz_zones")
-            self.frz = [{"nome": n, "categoria": c, "poly": shape(json.loads(gj))}
-                        for n, c, gj in cur.fetchall()]
+            cur.execute("""SELECT nome, categoria, ST_AsGeoJSON(geom::geometry),
+                                  temporaria, inicio, fim
+                           FROM frz_zones""")
+            self.frz = [{"nome": n, "categoria": c, "poly": shape(json.loads(gj)),
+                         "temporaria": bool(temp), "inicio": ini, "fim": fim}
+                        for n, c, gj, temp, ini, fim in cur.fetchall()]
 
             cur.execute("SELECT tenant_id, drone_serial, tipo FROM watchlist")
             watch = {}
@@ -110,6 +116,38 @@ class Config:
                 })
             self.sarpas = sar
 
+        self._refresh_brutm()
+
+    def _refresh_brutm(self):
+        """Carrega as autorizações vigentes do USS BR-UTM (GET /uss/authorizations).
+
+        Reusa a mesma forma de autorização do SARPAS (drone_serial, centro,
+        raio, janela) p/ que sarpas.check_authorization funcione igual. Tolerante
+        a falha: se o USS cair, mantém a lista anterior.
+        """
+        try:
+            req = urllib.request.Request(f"{BRUTM_URL}/uss/authorizations",
+                                         headers={"User-Agent": "sentinela-fusion"})
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                payload = json.load(resp)
+        except Exception as e:
+            print(f"[fusion] USS BR-UTM indisponível ({e}); mantendo autorizações anteriores", flush=True)
+            return
+        brutm = []
+        for a in payload.get("authorizations") or []:
+            area = a.get("area") or {}
+            try:
+                ini = datetime.fromisoformat(a["valid_from"].replace("Z", "+00:00"))
+                fim = datetime.fromisoformat(a["valid_to"].replace("Z", "+00:00"))
+            except (KeyError, ValueError, AttributeError):
+                continue
+            brutm.append({
+                "drone_serial": a.get("serial"),
+                "centro_lat": area.get("center_lat"), "centro_lon": area.get("center_lon"),
+                "raio_m": area.get("radius_m"), "inicio": ini, "fim": fim,
+            })
+        self.brutm = brutm
+
 
 class Track:
     def __init__(self, site_id, serial, make_model, ts, metodo="gps"):
@@ -125,7 +163,9 @@ class Track:
         self.alt_m = self.speed_mps = self.heading_deg = self.rssi = None
         self.pilot = None
         self.autorizado = "desconhecido"
+        self.fonte_selo = None          # watchlist | brutm | sarpas | frz | None
         self.frz_nome = None
+        self.brutm_authorized = False   # evento brutm_uss trouxe authorized=true
         self.zones = {}  # geofence_id -> {"inside": bool, "last_alert": float, "incident_id": str|None}
         # triangulação (sensores direcionais)
         self.fingerprint = None
@@ -173,7 +213,8 @@ class Fusion:
             tid = self.by_serial.get((site_id, serial))
             if tid and tid in self.tracks:
                 return self.tracks[tid]
-            track = Track(site_id, serial, event["drone"].get("make_model"), ts)
+            metodo = "remote_id" if event.get("source") == "brutm_uss" else "gps"
+            track = Track(site_id, serial, event["drone"].get("make_model"), ts, metodo=metodo)
             self.by_serial[(site_id, serial)] = track.id
         else:
             # fonte sem identificador (ex.: radar): nearest-neighbor
@@ -207,21 +248,41 @@ class Fusion:
     # ---------- selo de autorização ----------
 
     def seal(self, track):
+        """Aplica o selo. Retorna (autorizado, frz_nome, fonte_selo).
+
+        Ordem: watchlist(black) > watchlist(white) > BR-UTM autorizado >
+        SARPAS > FRZ(nao_autorizado) > desconhecido. A blacklist do tenant
+        vence tudo — inclusive um brutm.authorized do próprio feed do USS.
+        """
         tenant = self.cfg.site_tenant.get(track.site_id)
         wl = self.cfg.watch.get(tenant, {})
-        if track.serial and wl.get(track.serial) == "white":
-            return "autorizado", None
         if track.serial and wl.get(track.serial) == "black":
-            return "nao_autorizado", "blacklist do tenant"
+            return "nao_autorizado", "blacklist do tenant", "watchlist"
+        if track.serial and wl.get(track.serial) == "white":
+            return "autorizado", None, "watchlist"
+        # BR-UTM: (a) o próprio evento do USS trouxe authorized=true, ou
+        # (b) uma outra fonte casa com uma autorização BR-UTM vigente na área.
+        if track.brutm_authorized:
+            return "autorizado", None, "brutm"
+        via_brutm = sarpas.check_authorization(track.serial, track.lat, track.lon,
+                                               track.last_seen, self.cfg.brutm)
+        if via_brutm:
+            return via_brutm, None, "brutm"
         via_sarpas = sarpas.check_authorization(track.serial, track.lat, track.lon, track.last_seen,
                                                 self.cfg.sarpas.get(tenant, []))
         if via_sarpas:
-            return via_sarpas, "SARPAS"
+            return via_sarpas, "SARPAS", "sarpas"
         p = Point(track.lon, track.lat)
         for frz in self.cfg.frz:
+            # FRZ temporária (NOTAM) só vale se a detecção cai dentro da janela.
+            if frz.get("temporaria"):
+                ini, fim = frz.get("inicio"), frz.get("fim")
+                if (ini is not None and track.last_seen < ini) or \
+                   (fim is not None and track.last_seen > fim):
+                    continue
             if frz["poly"].covers(p):
-                return "nao_autorizado", frz["nome"]
-        return "desconhecido", None
+                return "nao_autorizado", frz["nome"], "frz"
+        return "desconhecido", None, None
 
     # ---------- geofence + incidentes ----------
 
@@ -311,6 +372,13 @@ class Fusion:
         pos = drone["position"]
         ts = parse_ts(event["ts"])
 
+        # BR-UTM (Network Remote ID): fonte cooperativa por serial. Marca o
+        # método remote_id e, se o feed do USS confirma autorização, guarda a
+        # flag p/ o selo (a blacklist ainda vence — ver seal()).
+        if event.get("source") == "brutm_uss":
+            track.metodo = "remote_id"
+            track.brutm_authorized = bool((event.get("brutm") or {}).get("authorized"))
+
         track.last_seen = max(track.last_seen, ts)
         track.lat, track.lon = pos["lat"], pos["lon"]
         track.alt_m = pos.get("alt_m")
@@ -393,7 +461,8 @@ class Fusion:
             return
         track.last_emit = time.monotonic()
 
-        autorizado, frz_nome = self.seal(track)
+        autorizado, frz_nome, fonte_selo = self.seal(track)
+        track.fonte_selo = fonte_selo
         if autorizado != track.autorizado:
             track.autorizado = autorizado
             track.frz_nome = frz_nome
@@ -415,6 +484,7 @@ class Fusion:
                 "lat": track.lat, "lon": track.lon, "alt_m": track.alt_m,
                 "speed_mps": track.speed_mps, "heading_deg": track.heading_deg,
                 "autorizado": track.autorizado, "frz": track.frz_nome,
+                "fonte_selo": track.fonte_selo,
                 "metodo": track.metodo, "precisao_m": track.precisao_m,
                 "pilot": track.pilot, "ts": track.last_seen.isoformat(),
             },

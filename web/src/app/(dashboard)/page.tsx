@@ -254,6 +254,13 @@ export default function LiveMapPage() {
         <div>
           <span
             className="mr-1.5 inline-block size-2.5 rounded-full"
+            style={{ background: SEAL_COLOR.autorizado }}
+          />
+          Drone autorizado (BR-UTM)
+        </div>
+        <div>
+          <span
+            className="mr-1.5 inline-block size-2.5 rounded-full"
             style={{ background: FRZ_COLOR }}
           />
           FRZ (ICA 100-40)
@@ -298,7 +305,18 @@ export default function LiveMapPage() {
                 </Badge>
               )}
               {t.metodo === 'radar' && <Badge variant="neutro">radar</Badge>}
+              {t.metodo === 'remote_id' && <Badge variant="neutro">BR-UTM</Badge>}
             </div>
+            {t.fonte_selo === 'brutm' && (
+              <div className="text-xs" style={{ color: SEAL_COLOR.autorizado }}>
+                ✓ autorizado via BR-UTM
+              </div>
+            )}
+            {t.fonte_selo === 'sarpas' && (
+              <div className="text-xs" style={{ color: SEAL_COLOR.autorizado }}>
+                ✓ SARPAS
+              </div>
+            )}
             {t.frz && <div className="text-danger text-xs">⚠ {t.frz}</div>}
           </button>
         ))}

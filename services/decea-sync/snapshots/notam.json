@@ -1,0 +1,21 @@
+{
+  "_nota": "Snapshot offline de demonstração. Em produção o decea-sync consome a API AISWEB de NOTAM (https://aisweb.decea.mil.br/api/) com AISWEB_API_KEY/AISWEB_API_PASS. As janelas de validade são expressas em offsets de horas relativos ao instante da sincronização (inicio_offset_h/fim_offset_h) para que o snapshot esteja sempre vigente na demo.",
+  "notams": [
+    {
+      "id": "H1234/26",
+      "descricao": "Restricao temporaria de espaco aereo para operacao de seguranca publica sobre a regiao de Campinas/SP.",
+      "center": { "lat": -22.9056, "lon": -47.0608 },
+      "radius_m": 3000,
+      "inicio_offset_h": -1,
+      "fim_offset_h": 5
+    },
+    {
+      "id": "H1300/26",
+      "descricao": "Area temporariamente restrita para evento oficial no centro de Paulinia/SP.",
+      "center": { "lat": -22.7610, "lon": -47.1540 },
+      "radius_m": 1500,
+      "inicio_offset_h": 0,
+      "fim_offset_h": 8
+    }
+  ]
+}

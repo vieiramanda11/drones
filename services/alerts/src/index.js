@@ -49,39 +49,70 @@ function buildMessage(job, shareUrl) {
   return lines.join('\n');
 }
 
-async function sendWhatsApp(message) {
-  const { WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, WHATSAPP_TO } = process.env;
-  if (!WHATSAPP_TOKEN || !WHATSAPP_PHONE_ID || !WHATSAPP_TO) {
-    return { destino: WHATSAPP_TO || '(não configurado)', status: 'simulado' };
+// Destinatários por tenant: notification_targets ATIVOS do tenant do site.
+// Se não houver targets no banco, cai nas envs (WHATSAPP_TO / ALERT_EMAIL_TO).
+async function resolveTargets(siteId, tenantId) {
+  const targets = { whatsapp: [], email: [] };
+  try {
+    const q = siteId
+      ? { text: `SELECT nt.canal, nt.destino FROM notification_targets nt
+                 JOIN sites s ON s.tenant_id = nt.tenant_id
+                 WHERE s.id = $1 AND nt.ativo`, values: [siteId] }
+      : { text: `SELECT canal, destino FROM notification_targets WHERE tenant_id = $1 AND ativo`,
+          values: [tenantId] };
+    const { rows } = await db.query(q);
+    for (const r of rows) {
+      if (targets[r.canal]) targets[r.canal].push(r.destino);
+    }
+  } catch (e) {
+    console.error('[alerts] falha ao buscar notification_targets:', e.message);
+  }
+  return targets;
+}
+
+async function sendWhatsApp(message, to) {
+  const { WHATSAPP_TOKEN, WHATSAPP_PHONE_ID } = process.env;
+  if (!WHATSAPP_TOKEN || !WHATSAPP_PHONE_ID || !to) {
+    return { destino: to || '(não configurado)', status: 'simulado' };
   }
   const res = await fetch(`https://graph.facebook.com/v21.0/${WHATSAPP_PHONE_ID}/messages`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${WHATSAPP_TOKEN}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       messaging_product: 'whatsapp',
-      to: WHATSAPP_TO,
+      to,
       type: 'text',
       text: { body: message },
     }),
   });
-  return { destino: WHATSAPP_TO, status: res.ok ? 'enviado' : 'falha' };
+  return { destino: to, status: res.ok ? 'enviado' : 'falha' };
 }
 
-async function sendEmail(message, job) {
-  const to = process.env.ALERT_EMAIL_TO;
+async function sendEmail(message, to, subject) {
   if (!smtp || !to) return { destino: to || '(não configurado)', status: 'simulado' };
   try {
-    await smtp.sendMail({
-      from: process.env.SMTP_USER,
-      to,
-      subject: `[ALERTA] Drone ${job.autorizado === 'autorizado' ? '' : 'não autorizado '}em ${job.geofence}`,
-      text: message,
-    });
+    await smtp.sendMail({ from: process.env.SMTP_USER, to, subject, text: message });
     return { destino: to, status: 'enviado' };
   } catch (e) {
     console.error('[alerts] SMTP falhou:', e.message);
     return { destino: to, status: 'falha' };
   }
+}
+
+// Envia por um canal para todos os destinos do tenant (ou env como fallback).
+// Retorna uma lista de entregas {canal, destino, status}.
+async function deliverChannel(canal, message, targets, subject) {
+  const out = [];
+  if (canal === 'whatsapp') {
+    const dests = targets.whatsapp.length ? targets.whatsapp
+      : (process.env.WHATSAPP_TO ? [process.env.WHATSAPP_TO] : [null]);
+    for (const to of dests) out.push({ canal, ...(await sendWhatsApp(message, to)) });
+  } else if (canal === 'email') {
+    const dests = targets.email.length ? targets.email
+      : (process.env.ALERT_EMAIL_TO ? [process.env.ALERT_EMAIL_TO] : [null]);
+    for (const to of dests) out.push({ canal, ...(await sendEmail(message, to, subject)) });
+  }
+  return out;
 }
 
 // Webhooks (v2): POST JSON assinado (HMAC-SHA256 do corpo com o secret do
@@ -133,16 +164,42 @@ async function dispatchWebhooks(job) {
   return deliveries;
 }
 
+// Job de teste: valida os canais configurados do tenant sem incidente.
+// Não grava em alerts (incident_id é null) nem abre incidente — só envia a
+// mensagem de teste e publica um evento alert_test.
+async function handleTest(job) {
+  const targets = await resolveTargets(job.site_id, job.tenant_id);
+  const message = '✅ Teste de alerta Sentinela — canais configurados';
+  const canais = [];
+  for (const canal of job.canais || ['whatsapp', 'email']) {
+    const dels = await deliverChannel(canal, message, targets, '[TESTE] Sentinela');
+    for (const d of dels) {
+      console.log(`[alerts] teste ${canal} → ${d.destino}: ${d.status}`);
+      canais.push(d);
+    }
+  }
+  await redis.publish('rt:updates', JSON.stringify({
+    type: 'alert_test', tenant_id: job.tenant_id, canais,
+  }));
+}
+
 async function handle(job) {
+  if (job.test === true) return handleTest(job);
+
   const shareUrl = await ensureShareLink(job.incident_id);
   const message = buildMessage(job, shareUrl);
+  const targets = await resolveTargets(job.site_id, job.tenant_id);
+  const subject = `[ALERTA] Drone ${job.autorizado === 'autorizado' ? '' : 'não autorizado '}em ${job.geofence}`;
   const deliveries = [];
 
   for (const canal of job.canais || ['whatsapp']) {
-    if (canal === 'whatsapp') deliveries.push({ canal, ...(await sendWhatsApp(message)) });
-    else if (canal === 'email') deliveries.push({ canal, ...(await sendEmail(message, job)) });
-    else if (canal === 'link_publico') deliveries.push({ canal, destino: shareUrl, status: 'enviado' });
-    else deliveries.push({ canal, destino: null, status: 'simulado' }); // push/webhook: fase seguinte
+    if (canal === 'whatsapp' || canal === 'email') {
+      deliveries.push(...(await deliverChannel(canal, message, targets, subject)));
+    } else if (canal === 'link_publico') {
+      deliveries.push({ canal, destino: shareUrl, status: 'enviado' });
+    } else {
+      deliveries.push({ canal, destino: null, status: 'simulado' }); // push: fase seguinte
+    }
   }
 
   for (const d of deliveries) {

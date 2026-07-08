@@ -102,11 +102,17 @@ model Geofence {
 }
 
 model FrzZone {
-  id        String                                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  nome      String
-  categoria String
-  geom      Unsupported("geography(Polygon, 4326)")
-  fonte     String                                  @default("ICA 100-40 (base embutida v0)")
+  id            String                                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  nome          String
+  categoria     String
+  geom          Unsupported("geography(Polygon, 4326)")
+  fonte         String                                  @default("ICA 100-40 (base embutida v0)")
+  // v4 (db/init/006): suporte a restrição TEMPORÁRIA (NOTAM) com janela de validade.
+  notam_id      String?
+  inicio        DateTime?                               @db.Timestamptz(6)
+  fim           DateTime?                               @db.Timestamptz(6)
+  temporaria    Boolean                                 @default(false)
+  atualizado_em DateTime                                @default(now()) @db.Timestamptz(6)
 
   @@map("frz_zones")
 }
@@ -263,6 +269,33 @@ model FeatureFlag {
 
   @@unique([tenant_id, chave])
   @@map("feature_flags")
+}
+
+// v4 (db/init/006): log das sincronizações com o DECEA (status no painel + auditoria).
+model DeceaSyncLog {
+  id      BigInt   @id @default(autoincrement())
+  tipo    String // frz | notam | sarpas
+  fonte   String // wfs | aisweb | sarpas_api | snapshot
+  itens   Int      @default(0)
+  status  String // ok | erro
+  detalhe String?
+  ts      DateTime @default(now()) @db.Timestamptz(6)
+
+  @@map("decea_sync_log")
+}
+
+// v4 (db/init/006): destinatários de alerta por tenant (WhatsApp/e-mail).
+model NotificationTarget {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id String   @db.Uuid
+  canal     String // whatsapp | email
+  destino   String
+  nome      String?
+  ativo     Boolean  @default(true)
+  criado_em DateTime @default(now()) @db.Timestamptz(6)
+
+  @@unique([tenant_id, canal, destino])
+  @@map("notification_targets")
 }
 
 // v3: cadastro SISANT (dados abertos ANAC) para enriquecer laudo/incidente.
