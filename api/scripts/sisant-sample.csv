@@ -1,0 +1,9 @@
+codigo_aeronave,numero_serie,operador,cpf_cnpj_masc,fabricante,modelo,tipo_uso,ramo_atividade,validade
+PP123456789,DJI-INSPECAO-001,Refinaria Demo Manutenção Ltda,**.***.***/0001-**,DJI,Mavic 3E,nao_recreativo,Inspeção industrial,2027-12-31
+PR987654321,DJI-SARPAS-DEMO-001,Aerofoto Serviços Ltda,**.***.***/0001-**,DJI,Matrice 350 RTK,nao_recreativo,Levantamento aéreo,2027-06-30
+PP555444333,DJI-0000EXEMPLO0001,João da Silva,***.456.789-**,DJI,Mini 4 Pro,recreativo,,2026-11-30
+PR112233445,DJI-AGRO-4471,Agropecuária Vale Verde Ltda,**.***.***/0001-**,DJI,Agras T40,nao_recreativo,Pulverização agrícola,2028-03-15
+PP778899001,AUTEL-EVO2-9931,Construtora Horizonte S.A.,**.***.***/0001-**,Autel Robotics,EVO II Pro,nao_recreativo,Topografia e construção,2027-09-30
+PR334455667,DJI-AIR3S-2210,Maria Fernanda Costa,***.789.012-**,DJI,Air 3S,recreativo,,2026-08-31
+PS220011882,PARROT-ANAFI-5540,Segurança Patrimonial Alfa Ltda,**.***.***/0001-**,Parrot,ANAFI USA,nao_recreativo,Segurança e vigilância,2027-05-20
+PP901122334,DJI-M30T-7788,Corpo de Bombeiros Demo,**.***.***/0001-**,DJI,Matrice 30T,especifico,Resposta a emergências,2029-01-31

@@ -1,0 +1,283 @@
+// Espelha db/init/001_schema.sql (fonte da verdade — o schema é criado por SQL
+// puro no init do Postgres; aqui NÃO usamos prisma migrate, só prisma generate).
+//
+// Convenções:
+// - nomes de campo idênticos às colunas (português snake_case) para que as
+//   respostas JSON permaneçam byte a byte iguais à implementação anterior;
+// - colunas GEOGRAPHY ficam como Unsupported (leitura/escrita via $queryRaw
+//   com ST_AsGeoJSON / ST_GeomFromGeoJSON);
+// - track_points (hypertable Timescale, sem PK) NÃO é modelada: todo acesso é
+//   feito via $queryRaw.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Tenant {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  nome      String
+  plano     String   @default("tier1")
+  criado_em DateTime @default(now()) @db.Timestamptz(6)
+
+  users     User[]
+  sites     Site[]
+  watchlist Watchlist[]
+  webhooks  Webhook[]
+  sarpas    SarpasAuthorization[]
+
+  @@map("tenants")
+}
+
+model User {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id  String   @db.Uuid
+  nome       String
+  email      String   @unique
+  senha_hash String
+  papel      String   @default("operador")
+  criado_em  DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant            Tenant                @relation(fields: [tenant_id], references: [id])
+  watchlist_entries Watchlist[]
+  reports           Report[]
+  sarpas            SarpasAuthorization[]
+
+  @@map("users")
+}
+
+model Site {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id String   @db.Uuid
+  nome      String
+  lat       Float
+  lon       Float
+  timezone  String   @default("America/Sao_Paulo")
+  criado_em DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant    Tenant     @relation(fields: [tenant_id], references: [id])
+  sensors   Sensor[]
+  geofences Geofence[]
+  tracks    Track[]
+  incidents Incident[]
+
+  @@map("sites")
+}
+
+model Sensor {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  site_id        String    @db.Uuid
+  nome           String
+  tipo           String    @default("rf_passivo")
+  modelo         String?
+  source         String    @default("dji_droneid")
+  lat            Float?
+  lon            Float?
+  status         String    @default("offline")
+  ultima_leitura DateTime? @db.Timestamptz(6)
+
+  site Site @relation(fields: [site_id], references: [id])
+
+  @@map("sensors")
+}
+
+model Geofence {
+  id         String                                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  site_id    String                                  @db.Uuid
+  nome       String
+  geom       Unsupported("geography(Polygon, 4326)")
+  severidade String                                  @default("media")
+  regras     Json                                    @default("{}")
+  ativo      Boolean                                 @default(true)
+  criado_em  DateTime                                @default(now()) @db.Timestamptz(6)
+
+  site      Site       @relation(fields: [site_id], references: [id])
+  incidents Incident[]
+
+  @@map("geofences")
+}
+
+model FrzZone {
+  id        String                                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  nome      String
+  categoria String
+  geom      Unsupported("geography(Polygon, 4326)")
+  fonte     String                                  @default("ICA 100-40 (base embutida v0)")
+
+  @@map("frz_zones")
+}
+
+model Watchlist {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id    String   @db.Uuid
+  tipo         String
+  drone_serial String
+  nota         String?
+  autor_id     String?  @db.Uuid
+  criado_em    DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenant_id], references: [id])
+  autor  User?  @relation(fields: [autor_id], references: [id])
+
+  @@unique([tenant_id, drone_serial])
+  @@map("watchlist")
+}
+
+model Track {
+  id           String   @id @db.Uuid
+  site_id      String   @db.Uuid
+  drone_serial String?
+  make_model   String?
+  autorizado   String   @default("desconhecido")
+  first_seen   DateTime @db.Timestamptz(6)
+  last_seen    DateTime @db.Timestamptz(6)
+  status       String   @default("ativo")
+  metodo       String   @default("gps")
+
+  site      Site       @relation(fields: [site_id], references: [id])
+  incidents Incident[]
+
+  @@map("tracks")
+}
+
+model Incident {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  site_id        String    @db.Uuid
+  track_id       String    @db.Uuid
+  geofence_id    String?   @db.Uuid
+  drone_serial   String?
+  make_model     String?
+  autorizado     String    @default("desconhecido")
+  severidade_max String    @default("media")
+  inicio         DateTime  @db.Timestamptz(6)
+  fim            DateTime? @db.Timestamptz(6)
+  status         String    @default("aberto")
+
+  site         Site         @relation(fields: [site_id], references: [id])
+  track        Track        @relation(fields: [track_id], references: [id])
+  geofence     Geofence?    @relation(fields: [geofence_id], references: [id])
+  alerts       Alert[]
+  reports      Report[]
+  share_tokens ShareToken[]
+
+  @@index([site_id, inicio(sort: Desc)])
+  @@map("incidents")
+}
+
+model Alert {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  incident_id    String   @db.Uuid
+  canal          String
+  destino        String?
+  mensagem       String?
+  enviado_em     DateTime @default(now()) @db.Timestamptz(6)
+  status_entrega String   @default("pendente")
+
+  incident Incident @relation(fields: [incident_id], references: [id])
+
+  @@map("alerts")
+}
+
+model Report {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  incident_id String   @db.Uuid
+  gerado_por  String?  @db.Uuid
+  gerado_em   DateTime @default(now()) @db.Timestamptz(6)
+  pdf_path    String
+  sha256      String
+
+  incident Incident @relation(fields: [incident_id], references: [id])
+  autor    User?    @relation(fields: [gerado_por], references: [id])
+
+  @@map("reports")
+}
+
+model AuditLog {
+  id        BigInt   @id @default(autoincrement())
+  tenant_id String?  @db.Uuid
+  user_id   String?  @db.Uuid
+  acao      String
+  alvo      String?
+  detalhes  Json?
+  ts        DateTime @default(now()) @db.Timestamptz(6)
+
+  @@map("audit_log")
+}
+
+model Webhook {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id String   @db.Uuid
+  url       String
+  eventos   String[] @default(["incident.aberto", "alerta.enviado"])
+  secret    String
+  ativo     Boolean  @default(true)
+  criado_em DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenant_id], references: [id])
+
+  @@map("webhooks")
+}
+
+model SarpasAuthorization {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id     String   @db.Uuid
+  drone_serial  String
+  descricao     String?
+  codigo_sarpas String?
+  centro_lat    Float
+  centro_lon    Float
+  raio_m        Float    @default(2000)
+  inicio        DateTime @db.Timestamptz(6)
+  fim           DateTime @db.Timestamptz(6)
+  criado_por    String?  @db.Uuid
+  criado_em     DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenant_id], references: [id])
+  autor  User?  @relation(fields: [criado_por], references: [id])
+
+  @@map("sarpas_authorizations")
+}
+
+model ShareToken {
+  token       String   @id
+  incident_id String   @db.Uuid
+  criado_em   DateTime @default(now()) @db.Timestamptz(6)
+  expira_em   DateTime @db.Timestamptz(6)
+
+  incident Incident @relation(fields: [incident_id], references: [id])
+
+  @@map("share_tokens")
+}
+
+// v3: feature flags — tenant_id NULL = default global; override por tenant.
+model FeatureFlag {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id     String?  @db.Uuid
+  chave         String
+  valor         Json     @default("false")
+  atualizado_em DateTime @default(now()) @db.Timestamptz(6)
+
+  @@unique([tenant_id, chave])
+  @@map("feature_flags")
+}
+
+// v3: cadastro SISANT (dados abertos ANAC) para enriquecer laudo/incidente.
+model SisantRegistro {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  codigo_aeronave String?
+  numero_serie    String?
+  operador        String?
+  cpf_cnpj_masc   String?
+  fabricante      String?
+  modelo          String?
+  tipo_uso        String?
+  ramo_atividade  String?
+  validade        DateTime? @db.Date
+  importado_em    DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@map("sisant_registros")
+}

@@ -1,0 +1,74 @@
+@import "tailwindcss";
+@source "../../src";
+
+/* Tema "sala de operações": escuro, alto contraste, denso. */
+@theme {
+  --color-bg: #0b1220;
+  --color-panel: #111a2c;
+  --color-panel-2: #16203a;
+  --color-borda: #24304d;
+  --color-texto: #e2e8f0;
+  --color-muted: #8b9bb8;
+  --color-accent: #38bdf8;
+  --color-accent-contraste: #06121f;
+  --color-ok: #34d399;
+  --color-warn: #fbbf24;
+  --color-danger: #f43f5e;
+  --color-frz: #a855f7;
+
+  --font-sans: -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, Menlo, monospace;
+}
+
+@layer base {
+  html,
+  body {
+    height: 100%;
+  }
+
+  body {
+    background-color: var(--color-bg);
+    color: var(--color-texto);
+    font-size: 14px;
+    line-height: 1.45;
+  }
+
+  a {
+    color: var(--color-accent);
+    text-decoration: none;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+}
+
+/* Marcadores criados fora do React (elementos passados ao MapLibre). */
+.drone-marker {
+  width: 26px;
+  height: 26px;
+  cursor: pointer;
+}
+/* Sombra dupla (halo escuro + contorno) mantém marcadores legíveis mesmo
+   sobre o base map de satélite, que é claro e ruidoso. */
+.drone-marker svg {
+  display: block;
+  filter: drop-shadow(0 0 2px rgb(0 0 0 / 0.9)) drop-shadow(0 1px 3px rgb(0 0 0 / 0.7));
+}
+.pilot-marker {
+  font-size: 18px;
+  filter: drop-shadow(0 0 2px rgb(0 0 0 / 0.9)) drop-shadow(0 1px 2px rgb(0 0 0 / 0.8));
+}
+.aircraft-marker {
+  font-size: 18px;
+  line-height: 1;
+  cursor: default;
+  filter: drop-shadow(0 0 2px rgb(0 0 0 / 0.9)) drop-shadow(0 1px 2px rgb(0 0 0 / 0.8));
+}
+.aircraft-marker span {
+  display: inline-block;
+}
+.maplibregl-canvas {
+  outline: none;
+}
