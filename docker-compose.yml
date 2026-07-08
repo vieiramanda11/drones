@@ -80,7 +80,7 @@ services:
       DATABASE_URL: postgres://postgres:postgres@db:5432/drones
       REDIS_URL: redis://redis:6379
       MQTT_URL: mqtt://mosquitto:1883
-      JWT_SECRET: ${JWT_SECRET:-dev-secret-trocar}
+      JWT_SECRET: "${JWT_SECRET:?defina JWT_SECRET no .env - gere com openssl rand -hex 32}"
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:3000}
     depends_on:
       db: { condition: service_healthy }

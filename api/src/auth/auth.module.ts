@@ -19,7 +19,8 @@ import { JwtStrategy } from './strategies/jwt.strategy';
       imports: [ConfigModule],
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => ({
-        secret: configService.get<string>('JWT_SECRET') || 'dev-secret',
+        // JWT_SECRET é obrigatório — sem fallback inseguro (falha no boot se ausente).
+        secret: configService.getOrThrow<string>('JWT_SECRET'),
         signOptions: { algorithm: 'HS256', expiresIn: '12h' },
       }),
     }),

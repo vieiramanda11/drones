@@ -11,7 +11,12 @@ import pg from 'pg';
 const PORT = Number(process.env.PORT || 8081);
 const REDIS_URL = process.env.REDIS_URL || 'redis://localhost:6379';
 const DATABASE_URL = process.env.DATABASE_URL || 'postgres://postgres:postgres@localhost:5432/drones';
-const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret';
+// JWT_SECRET é obrigatório — sem fallback inseguro (encerra se ausente).
+const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET) {
+  console.error('[ws] JWT_SECRET é obrigatório e não foi definido — encerrando.');
+  process.exit(1);
+}
 
 const db = new pg.Pool({ connectionString: DATABASE_URL });
 const sub = new Redis(REDIS_URL);
@@ -31,7 +36,7 @@ io.use(async (socket, next) => {
       socket.data.share = q.rows[0];
       return next();
     }
-    const claims = jwt.verify(token, JWT_SECRET);
+    const claims = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
     const sites = await db.query(`SELECT id FROM sites WHERE tenant_id = $1`, [claims.tenant_id]);
     socket.data.siteIds = sites.rows.map((r) => r.id);
     return next();

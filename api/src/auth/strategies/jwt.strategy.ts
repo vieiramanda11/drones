@@ -9,7 +9,8 @@ import { JwtPayload } from '../interfaces';
 export class JwtStrategy extends PassportStrategy(Strategy) {
   constructor(configService: ConfigService) {
     super({
-      secretOrKey: configService.get<string>('JWT_SECRET') || 'dev-secret',
+      // JWT_SECRET é obrigatório — sem fallback inseguro (falha no boot se ausente).
+      secretOrKey: configService.getOrThrow<string>('JWT_SECRET'),
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       algorithms: ['HS256'],
     });
